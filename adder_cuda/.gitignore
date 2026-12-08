@@ -1,0 +1,6 @@
+venv/
+data_cifar10/
+models/
+build/
+*.egg-info/
+__pycache__/
