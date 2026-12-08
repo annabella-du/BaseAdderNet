@@ -1,25 +1,30 @@
 import os
 import time
-from resnet20 import resnet20
 import torch
-from torch.autograd import Variable
 from torchvision.datasets import CIFAR10
 import torchvision.transforms as transforms
 from torch.utils.data import DataLoader 
 import argparse
 import math
+import adder
+import csv
+from resnet20 import resnet20
+from resnet20_cnn import resnet20 as resnet20_cnn
 
 parser = argparse.ArgumentParser(description='train-addernet')
 
 # Basic model parameters.
 parser.add_argument('--data', type=str, default='./data_cifar10/')
 parser.add_argument('--output_dir', type=str, default='./models/')
+parser.add_argument('--model', choices=['adder', 'cnn'], default='adder')
+parser.add_argument('--eta', type=float, default=0.1)
+parser.add_argument('--epochs', type=int, default=400)
 args = parser.parse_args()
 
-os.makedirs(args.output_dir, exist_ok=True)  
-
-acc = 0
-acc_best = 0
+os.makedirs(args.output_dir, exist_ok=True) 
+name = 'cnn' if args.model == 'cnn' else f'adder_eta{args.eta}'
+os.makedirs('results', exist_ok=True)
+torch.manual_seed(0)
 
 transform_train = transforms.Compose([
     transforms.RandomCrop(32, padding=4),
@@ -34,32 +39,34 @@ transform_test = transforms.Compose([
 ])
 
 data_train = CIFAR10(args.data,
-                   transform=transform_train)
+                   transform=transform_train, 
+                   download=True)
 data_test = CIFAR10(args.data,
                   train=False,
-                  transform=transform_test)
+                  transform=transform_test,
+                  download=True)
 
 data_train_loader = DataLoader(data_train, batch_size=128, shuffle=True, num_workers=8)
 data_test_loader = DataLoader(data_test, batch_size=100, num_workers=0)
 
-net = resnet20().cuda()
+adder.ETA = args.eta
+net = (resnet20_cnn() if args.model == 'cnn' else resnet20()).cuda()
 criterion = torch.nn.CrossEntropyLoss().cuda()
 optimizer = torch.optim.SGD(net.parameters(), lr=0.1, momentum=0.9, weight_decay=5e-4)
 
 def adjust_learning_rate(optimizer, epoch):
     """For resnet, the lr starts from 0.1, and is divided by 10 at 80 and 120 epochs"""
-    lr = 0.05 * (1+math.cos(float(epoch)/400*math.pi))
+    lr = 0.05 * (1 + math.cos(float(epoch) / args.epochs * math.pi))
     for param_group in optimizer.param_groups:
         param_group['lr'] = lr
         
 def train(epoch):
     adjust_learning_rate(optimizer, epoch)
     epoch_start_time = time.time()
-    global cur_batch_win
     net.train()
-    loss_list, batch_list = [], []
+    loss_list = []
     for i, (images, labels) in enumerate(data_train_loader):
-        images, labels = Variable(images).cuda(), Variable(labels).cuda()
+        images, labels = images.cuda(), labels.cuda()
 
         optimizer.zero_grad()
  
@@ -68,7 +75,6 @@ def train(epoch):
         loss = criterion(output, labels)
  
         loss_list.append(loss.data.item())
-        batch_list.append(i+1)
  
         loss.backward()
         optimizer.step()
@@ -78,35 +84,32 @@ def train(epoch):
  
  
 def test():
-    global acc, acc_best
     net.eval()
     total_correct = 0
-    avg_loss = 0.0
+    total_loss  = 0.0
     with torch.no_grad():
         for i, (images, labels) in enumerate(data_test_loader):
-            images, labels = Variable(images).cuda(), Variable(labels).cuda()
+            images, labels = images.cuda(), labels.cuda()
             output = net(images)
-            avg_loss += criterion(output, labels).sum()
-            pred = output.data.max(1)[1]
-            total_correct += pred.eq(labels.data.view_as(pred)).sum()
- 
-    avg_loss /= len(data_test)
-    acc = float(total_correct) / len(data_test)
-    if acc_best < acc:
-        acc_best = acc
-    print('Test Avg. Loss: %f, Accuracy: %f' % (avg_loss.data.item(), acc))
- 
- 
-def train_and_test(epoch):
-    train(epoch)
-    test()
+            total_loss += criterion(output, labels).item() * labels.size(0)
+            total_correct += (output.argmax(1) == labels).sum().item()
+    avg_loss = total_loss / len(data_test)
+    acc = total_correct / len(data_test)
+    print('Test Avg. Loss: %f, Accuracy: %f' % (avg_loss, acc))
+    return avg_loss, acc
  
  
 def main():
-    epoch = 400
-    for e in range(1, epoch):
-        train_and_test(e)
-    torch.save(net,args.output_dir + 'addernet')
+    print('Run:', name)
+    with open(f'results/{name}.csv', 'w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['epoch', 'train_loss', 'test_loss', 'test_acc'])
+        for e in range(1, args.epochs + 1):
+            train_loss = train(e)
+            test_loss, acc = test()
+            writer.writerow([e, train_loss, test_loss, acc])
+            f.flush()
+    torch.save(net.state_dict(), os.path.join(args.output_dir, name + '.pth'))
  
  
 if __name__ == '__main__':

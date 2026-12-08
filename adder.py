@@ -4,6 +4,8 @@ from torch.autograd import Function
 import math
 import adder_cuda
 
+ETA = 0.1
+
 class AdderFunction(Function):
     @staticmethod
     def forward(ctx, X, W, stride, padding):
@@ -51,9 +53,8 @@ class AdderFunction(Function):
         
         # AdderNet Gradient Normalization
         # We normalize the weight gradient to balance the learning scale
-        eta = 0.1
         norm = grad_W.norm(p=2).clamp(min=1e-12)
-        grad_W = grad_W / norm * math.sqrt(W.numel()) * eta
+        grad_W = grad_W / norm * math.sqrt(W.numel()) * ETA 
         
         return grad_X, grad_W, None, None
 
