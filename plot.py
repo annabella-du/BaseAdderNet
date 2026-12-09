@@ -21,12 +21,12 @@ def make_plot(runs, results, title, filename):
         rows = results[name]
         epochs = [int(r['epoch']) for r in rows]
         acc = [100 * float(r['test_acc']) for r in rows]
-        loss = [float(r['train_loss']) for r in rows]
+        loss = [float(r['test_loss']) for r in rows]
         ax_acc.plot(epochs, acc, label=f'{label} (final {acc[-1]:.2f}%)')
         ax_loss.plot(epochs, loss, label=label)
 
     ax_acc.set(xlabel='Epoch', ylabel='Test accuracy (%)')
-    ax_loss.set(xlabel='Epoch', ylabel='Train loss')
+    ax_loss.set(xlabel='Epoch', ylabel='Test loss')
     ax_acc.legend()
     ax_loss.legend()
     fig.suptitle(title)
